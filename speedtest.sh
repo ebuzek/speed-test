@@ -473,16 +473,28 @@ get_meta() {
     printf '%s|%s|%s|%s|%s\n' "LibreSpeed" "$LS_NAME" "" "$ip" "$isp"
     return 0
   fi
+  # /meta has the city and ISP; /cdn-cgi/trace is plain "key=value" text and
+  # always has the data-centre code, so it backs up anything /meta lacks.
+  local colo="" city="" country="" ip="" isp="" t=""
   m=$(curl "${CURL_COMMON[@]}" --max-time 6 "$BASE_URL/meta")
+  # string values only: "key": "value" (objects and numbers are skipped)
+  jstr() { printf '%s' "$m" | sed -n "s/.*\"$1\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" | head -1; }
   if printf '%s' "$m" | grep -q '"colo"'; then
-    jget() { printf '%s' "$m" | sed -n "s/.*\"$1\"[[:space:]]*:[[:space:]]*\"\{0,1\}\([^\",}]*\).*/\1/p" | head -1; }
-    printf '%s|%s|%s|%s|%s\n' "$(jget colo)" "$(jget city)" "$(jget country)" "$(jget clientIp)" "$(jget asOrganization)"
-    return 0
+    colo=$(jstr colo)
+    # newer format nests it: "colo": {"iata": "PRG", ...}
+    [ -z "$colo" ] && colo=$(printf '%s' "$m" |
+      sed -n 's/.*"colo"[[:space:]]*:[[:space:]]*{[^}]*"iata"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -1)
+    city=$(jstr city); country=$(jstr country); ip=$(jstr clientIp); isp=$(jstr asOrganization)
   fi
-  m=$(curl "${CURL_COMMON[@]}" --max-time 6 "$BASE_URL/cdn-cgi/trace") || return 1
-  printf '%s' "$m" | grep -q '^colo=' || return 1
-  tget() { printf '%s\n' "$m" | sed -n "s/^$1=//p" | head -1; }
-  printf '%s|%s|%s|%s|%s\n' "$(tget colo)" "" "$(tget loc)" "$(tget ip)" ""
+  if [ -z "$colo" ] || [ -z "$ip" ]; then
+    t=$(curl "${CURL_COMMON[@]}" --max-time 6 "$BASE_URL/cdn-cgi/trace")
+    tget() { printf '%s\n' "$t" | sed -n "s/^$1=//p" | head -1; }
+    [ -z "$colo" ] && colo=$(tget colo)
+    [ -z "$ip" ] && ip=$(tget ip)
+    [ -z "$country" ] && country=$(tget loc)
+  fi
+  [ -n "$colo" ] || return 1
+  printf '%s|%s|%s|%s|%s\n' "$colo" "$city" "$country" "$ip" "$isp"
 }
 
 measure_ping() {

@@ -5,6 +5,9 @@ speedtest.sh measures the right number, not just that it prints one.
 
   /cf/...       Cloudflare-style: __down?bytes=N, __up, meta     50 Mbit/s per connection
   /broken/...   like /cf, but hangs up on every transfer (ping and meta still work)
+  /cfobj/...    like /cf, but meta nests the data centre: "colo": {"iata": ...}
+  /cfnometa/... like /cf, but meta is missing (404); only cdn-cgi/trace answers
+                (every Cloudflare-style site also serves cdn-cgi/trace)
   /ls/servers.php                LibreSpeed-style public server list:
       "Fast (mock)"   /ls/fast/    30 Mbit/s, quick ping
       "Slow (mock)"   /ls/slow/    30 Mbit/s, +40 ms ping
@@ -20,7 +23,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 MBIT = 125_000  # bytes per second in one Mbit/s
-RATE = {"cf": 50, "broken": 50, "fast": 30, "slow": 30, "custom": 20}  # Mbit/s per connection
+RATE = {"cf": 50, "broken": 50, "cfobj": 50, "cfnometa": 50,
+        "fast": 30, "slow": 30, "custom": 20}  # Mbit/s per connection
+CF_SITES = ("cf", "broken", "cfobj", "cfnometa")
 PING_DELAY = {"slow": 0.040}
 BLOCK = bytes(65536)
 
@@ -89,8 +94,15 @@ class Handler(BaseHTTPRequestHandler):
         parts = url.path.strip("/").split("/")
         query = parse_qs(url.query)
         site, endpoint = parts[0], parts[-1]
-        if site in ("cf", "broken"):
-            if endpoint == "meta":
+        if site in CF_SITES:
+            if endpoint == "trace":
+                return self.reply(200, b"fl=1\nh=mock\nip=192.0.2.1\ncolo=MCK\nloc=XX\n", "text/plain")
+            if endpoint == "meta" and site == "cfobj":
+                return self.reply(200, b'{"clientIp": "192.0.2.1", "asn": 64500, "asOrganization": "Mock ISP", '
+                                       b'"colo": {"iata": "MCK", "lat": 50.1, "lon": 14.4, "cca2": "XX", '
+                                       b'"region": "Europe", "city": "Mocktown"}, '
+                                       b'"country": "XX", "city": "Mocktown"}', "application/json")
+            if endpoint == "meta" and site != "cfnometa":
                 return self.reply(200, b'{"colo": "MCK", "city": "Mocktown", "country": "XX", '
                                        b'"clientIp": "192.0.2.1", "asOrganization": "Mock ISP"}', "application/json")
             if endpoint == "__down":
@@ -119,8 +131,8 @@ class Handler(BaseHTTPRequestHandler):
         site, endpoint = parts[0], parts[-1]
         if site == "broken":
             return self.hang_up()
-        if site == "cf" and endpoint == "__up":
-            self.read_body(RATE["cf"])
+        if site in CF_SITES and endpoint == "__up":
+            self.read_body(RATE[site])
             return self.reply(200)
         if site == "ls" and len(parts) >= 3 and parts[1] in RATE and endpoint == "empty.php":
             self.read_body(RATE[parts[1]])

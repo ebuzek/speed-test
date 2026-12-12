@@ -163,6 +163,20 @@ t_cf_single() {
   check_speeds "$WORK/single.json" cloudflare 50  # 1 stream x 50 Mbit/s
 }
 
+t_cf_meta_formats() {
+  # Cloudflare's /meta has changed shape over time; all variants must give "MCK"
+  local site colo isp
+  for site in cf cfobj cfnometa; do
+    SPEEDTEST_URL="$BASE/$site" bash "$SCRIPT" --once --json -t 3 --no-upload > "$WORK/meta.json" 2> "$WORK/meta.err" ||
+      { DETAIL="$site: $(tail -1 "$WORK/meta.err")"; return 1; }
+    colo=$(json "$WORK/meta.json" server colo)
+    [ "$colo" = MCK ] || { DETAIL="$site: data centre parsed as '$colo', expected 'MCK'"; return 1; }
+  done
+  isp=$(SPEEDTEST_URL="$BASE/cfobj" bash "$SCRIPT" --once --json -t 3 --no-upload 2>/dev/null > "$WORK/meta.json"; json "$WORK/meta.json" client isp)
+  [ "$isp" = "Mock ISP" ] || { DETAIL="cfobj: ISP parsed as '$isp'"; return 1; }
+  DETAIL="flat, nested (\"colo\": {\"iata\": ...}) and trace-only all give MCK"
+}
+
 t_ls_auto() {
   bash "$SCRIPT" --once --json -t 3 --provider librespeed > "$WORK/ls.json" 2> "$WORK/ls.err" || { DETAIL=$(tail -1 "$WORK/ls.err"); return 1; }
   local name; name=$(json "$WORK/ls.json" server city)
@@ -328,6 +342,7 @@ run_case "dashboard refuses to run without a terminal" t_needs_terminal
 section "MEASUREMENT (one-shot mode)"
 run_case "Cloudflare, 4 streams: correct speeds"       t_cf_once
 run_case "Cloudflare, single stream: correct speeds"   t_cf_single
+run_case "server info: every Cloudflare format parses" t_cf_meta_formats
 run_case "LibreSpeed auto: picks lowest-ping server"   t_ls_auto
 run_case "LibreSpeed custom --server URL"              t_ls_custom
 
