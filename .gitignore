@@ -1,0 +1,4 @@
+# personal measurement history written by speedtest.sh
+history*.csv
+# older default name
+speed_history*.csv
